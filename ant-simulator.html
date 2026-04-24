@@ -347,68 +347,34 @@
                 pheromoneVisualCtx.lineCap = 'round';
                 pheromoneVisualCtx.lineJoin = 'round';
                 
-                // 按路径段聚合，相同位置的信息素强度叠加
-                // 使用网格位置作为键进行聚合
-                const segmentMap = new Map();
-                
+                // 直接绘制所有信息素线段，依赖lighter混合模式让高流量路径变亮
                 for (const particle of this.visualParticles) {
                     if (particle.type === 'food') {
-                        // 使用起始点网格位置作为键进行聚合
-                        const gridX = Math.floor(particle.prevX / 15) * 15;
-                        const gridY = Math.floor(particle.prevY / 15) * 15;
-                        const gridX2 = Math.floor(particle.x / 15) * 15;
-                        const gridY2 = Math.floor(particle.y / 15) * 15;
-                        // 使用两个点的网格位置作为键
-                        const key = `${gridX},${gridY},${gridX2},${gridY2}`;
+                        // 线段宽度 = 2px + 信息素强度 × 2px
+                        const lineWidth = 2 + particle.strength * 2;
                         
-                        if (segmentMap.has(key)) {
-                            const existing = segmentMap.get(key);
-                            // 强度累加（最多到1.0）
-                            existing.strength = Math.min(1.0, existing.strength + particle.strength);
-                            // 使用平均位置
-                            existing.prevX = (existing.prevX + particle.prevX) / 2;
-                            existing.prevY = (existing.prevY + particle.prevY) / 2;
-                            existing.x = (existing.x + particle.x) / 2;
-                            existing.y = (existing.y + particle.y) / 2;
-                        } else {
-                            segmentMap.set(key, {
-                                prevX: particle.prevX,
-                                prevY: particle.prevY,
-                                x: particle.x,
-                                y: particle.y,
-                                strength: particle.strength,
-                                age: particle.age
-                            });
-                        }
+                        pheromoneVisualCtx.lineWidth = lineWidth;
+                        
+                        // 创建线性渐变：从起点rgba(0,255,0,强度)渐变到终点rgba(0,200,0,强度×0.3)
+                        const gradient = pheromoneVisualCtx.createLinearGradient(
+                            particle.prevX, particle.prevY,
+                            particle.x, particle.y
+                        );
+                        
+                        const startAlpha = particle.strength;
+                        const endAlpha = particle.strength * 0.3;
+                        
+                        gradient.addColorStop(0, `rgba(0, 255, 0, ${startAlpha})`);
+                        gradient.addColorStop(1, `rgba(0, 200, 0, ${endAlpha})`);
+                        
+                        pheromoneVisualCtx.strokeStyle = gradient;
+                        
+                        // 用ctx.lineTo连续绘制线段
+                        pheromoneVisualCtx.beginPath();
+                        pheromoneVisualCtx.moveTo(particle.prevX, particle.prevY);
+                        pheromoneVisualCtx.lineTo(particle.x, particle.y);
+                        pheromoneVisualCtx.stroke();
                     }
-                }
-                
-                // 绘制聚合后的信息素线段
-                for (const [key, segment] of segmentMap) {
-                    // 线段宽度 = 2px + 信息素强度 × 2px
-                    const lineWidth = 2 + segment.strength * 2;
-                    
-                    pheromoneVisualCtx.lineWidth = lineWidth;
-                    
-                    // 创建线性渐变：从起点rgba(0,255,0,强度)渐变到终点rgba(0,200,0,强度×0.3)
-                    const gradient = pheromoneVisualCtx.createLinearGradient(
-                        segment.prevX, segment.prevY,
-                        segment.x, segment.y
-                    );
-                    
-                    const startAlpha = segment.strength;
-                    const endAlpha = segment.strength * 0.3;
-                    
-                    gradient.addColorStop(0, `rgba(0, 255, 0, ${startAlpha})`);
-                    gradient.addColorStop(1, `rgba(0, 200, 0, ${endAlpha})`);
-                    
-                    pheromoneVisualCtx.strokeStyle = gradient;
-                    
-                    // 用ctx.lineTo连续绘制线段
-                    pheromoneVisualCtx.beginPath();
-                    pheromoneVisualCtx.moveTo(segment.prevX, segment.prevY);
-                    pheromoneVisualCtx.lineTo(segment.x, segment.y);
-                    pheromoneVisualCtx.stroke();
                 }
                 
                 // 恢复默认混合模式
@@ -901,7 +867,7 @@
                 }
                 
                 // 每帧都添加信息素（用于连续线段绘制）
-                pheromoneGrid.addPheromone(this.prevX, this.prevY, this.x, this.y, 'food', 0.3);
+                pheromoneGrid.addPheromone(this.prevX, this.prevY, this.x, this.y, 'food', 0.5);
             }
 
             followPheromone(pheromoneGrid) {
@@ -1032,14 +998,15 @@
                     ctx.lineJoin = 'round';
                     
                     // 用ctx.lineTo连续绘制，实现渐变效果
-                    // 尾部：lineWidth 1px，透明度0.2
-                    // 头部：lineWidth 3px，透明度0.8
+                    // 注意：trail[0]是最旧的位置（尾部），trail[length-1]是最新位置（头部）
+                    // 尾部：lineWidth 1px，透明度0.15
+                    // 头部：lineWidth 3px，透明度0.85
                     for (let i = 0; i < this.trail.length - 1; i++) {
                         const progress = i / (this.trail.length - 1);
                         // 宽度从1px渐变到3px（尾部→头部）
                         const lineWidth = 1 + progress * 2;
-                        // 透明度从0.2渐变到0.8（尾部→头部）
-                        const alpha = 0.2 + progress * 0.6;
+                        // 透明度从0.15渐变到0.85（尾部→头部）
+                        const alpha = 0.15 + progress * 0.7;
                         
                         ctx.strokeStyle = `rgba(255, 50, 50, ${alpha})`;
                         ctx.lineWidth = lineWidth;
@@ -1053,7 +1020,7 @@
                     // 轨迹头部（最新位置）加6px红色空心圆
                     if (this.trail.length > 0) {
                         const lastPoint = this.trail[this.trail.length - 1];
-                        ctx.strokeStyle = 'rgba(255, 50, 50, 0.9)';
+                        ctx.strokeStyle = 'rgba(255, 50, 50, 0.95)';
                         ctx.lineWidth = 2;
                         ctx.beginPath();
                         ctx.arc(lastPoint.x, lastPoint.y, 6, 0, Math.PI * 2);
@@ -1078,13 +1045,15 @@
                 
                 // 被追踪的蚂蚁身体外围加2px红色脉冲圆环
                 if (isTracked) {
-                    // 每0.6秒缩放1.0↔1.3倍（36帧）
+                    // 每0.6秒缩放1.0↔1.3倍（36帧），透明度0.8↔0.4
                     const pulseProgress = (globalFrame % 36) / 36;
                     // 使用sin实现平滑脉冲
                     const pulseScale = 1 + Math.sin(pulseProgress * Math.PI * 2) * 0.15;
+                    // 透明度从0.8到0.4脉冲
+                    const pulseAlpha = 0.4 + Math.sin(pulseProgress * Math.PI * 2) * 0.2 + 0.2;
                     
                     ctx.save();
-                    ctx.strokeStyle = 'rgba(255, 50, 50, 0.8)';
+                    ctx.strokeStyle = `rgba(255, 50, 50, ${pulseAlpha})`;
                     ctx.lineWidth = 2;
                     ctx.beginPath();
                     // 椭圆光环，跟随蚂蚁形状
@@ -1094,12 +1063,12 @@
                 }
                 
                 // 探索状态：无轮廓；搬运状态：根据状态直接绘制
-                // 探索状态：深灰黑色身体(#222)
-                // 搬运状态：深绿色身体(#004d00)
+                // 探索状态：深灰黑色身体(#1a1a1a)
+                // 搬运状态：深绿色身体(#006400)
                 
                 if (this.state === 'exploring') {
-                    // 探索状态：深灰黑色身体(#222)
-                    ctx.fillStyle = '#222';
+                    // 探索状态：深灰黑色身体(#1a1a1a)
+                    ctx.fillStyle = '#1a1a1a';
                     ctx.beginPath();
                     ctx.ellipse(0, 0, this.length / 2, this.width / 2, 0, 0, Math.PI * 2);
                     ctx.fill();
@@ -1110,8 +1079,8 @@
                     ctx.arc(this.length / 3, 0, 2, 0, Math.PI * 2);
                     ctx.fill();
                 } else {
-                    // 搬运状态：深绿色身体(#004d00)
-                    ctx.fillStyle = '#004d00';
+                    // 搬运状态：深绿色身体(#006400)
+                    ctx.fillStyle = '#006400';
                     ctx.beginPath();
                     ctx.ellipse(0, 0, this.length / 2, this.width / 2, 0, 0, Math.PI * 2);
                     ctx.fill();
@@ -1119,7 +1088,7 @@
                     // 背部紧贴5×5px亮绿色方块(#00ff00)，带4px绿色发光阴影
                     ctx.save();
                     ctx.shadowColor = '#00ff00';
-                    ctx.shadowBlur = 5;
+                    ctx.shadowBlur = 8;
                     ctx.shadowOffsetX = 0;
                     ctx.shadowOffsetY = 0;
                     
