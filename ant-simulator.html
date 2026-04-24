@@ -569,16 +569,16 @@
                 // 根据储量选择颜色
                 let ringColor;
                 if (ratio > 0.6) {
-                    // 储量>60%：绿色
-                    ringColor = `rgb(0, 200, 0)`;
+                    // 储量>60%：绿色圆环（strokeStyle = '#00ff00'）
+                    ringColor = '#00ff00';
                 } else if (ratio > 0.3) {
-                    // 储量30%~60%：橙色
-                    ringColor = `rgb(255, 165, 0)`;
+                    // 储量30%~60%：橙色圆环（strokeStyle = '#ff9800'）
+                    ringColor = '#ff9800';
                 } else if (ratio > 0) {
-                    // 储量<30%：红色
-                    ringColor = `rgb(255, 0, 0)`;
+                    // 储量<30%：红色圆环（strokeStyle = '#f44336'）
+                    ringColor = '#f44336';
                 } else {
-                    ringColor = `rgb(128, 128, 128)`;
+                    ringColor = '#808080';
                 }
                 
                 // 背景圆环（灰色）
@@ -991,22 +991,35 @@
                     ctx.restore();
                 }
                 
-                // 绘制追踪红色轨迹（拖尾效果）
+                // 强制：追踪轨迹线必须肉眼可见
                 if (isTracked && this.trail.length > 1) {
                     ctx.save();
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
                     
-                    // 用ctx.lineTo连续绘制，实现渐变效果
-                    // 注意：trail[0]是最旧的位置（尾部），trail[length-1]是最新位置（头部）
-                    // 尾部：lineWidth 1px，透明度0.15
-                    // 头部：lineWidth 3px，透明度0.85
-                    for (let i = 0; i < this.trail.length - 1; i++) {
-                        const progress = i / (this.trail.length - 1);
-                        // 宽度从1px渐变到3px（尾部→头部）
-                        const lineWidth = 1 + progress * 2;
-                        // 透明度从0.15渐变到0.85（尾部→头部）
-                        const alpha = 0.15 + progress * 0.7;
+                    // 强制：尾部最后10个点逐渐变细变淡
+                    // trail[0]是最旧（尾部），trail[length-1]是最新（头部）
+                    const totalPoints = this.trail.length;
+                    const fadeStart = Math.max(0, totalPoints - 10);
+                    
+                    // 主体部分（非尾部渐变区）：用beginPath+moveTo+lineTo循环+stroke连续绘制
+                    if (fadeStart > 0) {
+                        ctx.strokeStyle = 'rgba(255, 50, 50, 0.85)';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                        for (let i = 1; i < fadeStart; i++) {
+                            ctx.lineTo(this.trail[i].x, this.trail[i].y);
+                        }
+                        ctx.stroke();
+                    }
+                    
+                    // 尾部渐变区（最后10个点）：分段绘制，宽度3px→1px，透明度0.85→0.15
+                    for (let i = fadeStart; i < totalPoints - 1; i++) {
+                        const fadeProgress = (i - fadeStart) / Math.min(9, totalPoints - fadeStart - 1);
+                        // 从头部向尾部方向：宽度3px→1px，透明度0.85→0.15
+                        const lineWidth = 3 - fadeProgress * 2;
+                        const alpha = 0.85 - fadeProgress * 0.7;
                         
                         ctx.strokeStyle = `rgba(255, 50, 50, ${alpha})`;
                         ctx.lineWidth = lineWidth;
@@ -1017,24 +1030,21 @@
                         ctx.stroke();
                     }
                     
-                    // 轨迹头部（最新位置）加6px红色空心圆
-                    if (this.trail.length > 0) {
-                        const lastPoint = this.trail[this.trail.length - 1];
-                        ctx.strokeStyle = 'rgba(255, 50, 50, 0.95)';
-                        ctx.lineWidth = 2;
-                        ctx.beginPath();
-                        ctx.arc(lastPoint.x, lastPoint.y, 6, 0, Math.PI * 2);
-                        ctx.stroke();
-                    }
+                    // 强制：轨迹头部（最新位置）画6px红色空心圆
+                    const lastPoint = this.trail[this.trail.length - 1];
+                    ctx.strokeStyle = 'rgba(255, 50, 50, 0.9)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(lastPoint.x, lastPoint.y, 6, 0, Math.PI * 2);
+                    ctx.stroke();
                     
                     ctx.restore();
                 }
                 
                 ctx.save();
                 
-                // 确定缩放比例
+                // 强制：被追踪蚂蚁放大到1.4倍
                 let scale = 1;
-                // 被追踪的蚂蚁放大到1.4倍
                 if (isTracked) {
                     scale = 1.4;
                 }
@@ -1043,52 +1053,50 @@
                 ctx.rotate(this.direction);
                 ctx.scale(scale, scale);
                 
-                // 被追踪的蚂蚁身体外围加2px红色脉冲圆环
+                // 强制：被追踪蚂蚁外围画红色脉冲圆环（半径12px，线宽2px，每0.6秒透明度0.8↔0.3交替）
                 if (isTracked) {
-                    // 每0.6秒缩放1.0↔1.3倍（36帧），透明度0.8↔0.4
+                    // 每0.6秒（36帧）透明度0.8↔0.3交替
                     const pulseProgress = (globalFrame % 36) / 36;
-                    // 使用sin实现平滑脉冲
-                    const pulseScale = 1 + Math.sin(pulseProgress * Math.PI * 2) * 0.15;
-                    // 透明度从0.8到0.4脉冲
-                    const pulseAlpha = 0.4 + Math.sin(pulseProgress * Math.PI * 2) * 0.2 + 0.2;
+                    // 透明度从0.8到0.3脉冲
+                    const pulseAlpha = 0.55 + Math.sin(pulseProgress * Math.PI * 2) * 0.25;
                     
                     ctx.save();
                     ctx.strokeStyle = `rgba(255, 50, 50, ${pulseAlpha})`;
                     ctx.lineWidth = 2;
                     ctx.beginPath();
-                    // 椭圆光环，跟随蚂蚁形状
-                    ctx.ellipse(0, 0, this.length / 2 * pulseScale + 4, this.width / 2 * pulseScale + 4, 0, 0, Math.PI * 2);
+                    // 半径12px的圆环
+                    ctx.arc(0, 0, 12, 0, Math.PI * 2);
                     ctx.stroke();
                     ctx.restore();
                 }
                 
-                // 探索状态：无轮廓；搬运状态：根据状态直接绘制
-                // 探索状态：深灰黑色身体(#1a1a1a)
-                // 搬运状态：深绿色身体(#006400)
+                // 强制：每只蚂蚁必须绘制为长14px、宽7px的椭圆
+                // this.length = 14, this.width = 7
                 
                 if (this.state === 'exploring') {
-                    // 探索状态：深灰黑色身体(#1a1a1a)
+                    // 探索状态：深灰黑色身体（fillStyle = '#1a1a1a'）
                     ctx.fillStyle = '#1a1a1a';
                     ctx.beginPath();
                     ctx.ellipse(0, 0, this.length / 2, this.width / 2, 0, 0, Math.PI * 2);
                     ctx.fill();
                     
-                    // 白色小圆眼睛(2px)
+                    // 白色小圆眼睛（arc 2px，fillStyle = '#fff'），头部朝运动方向
                     ctx.fillStyle = '#fff';
                     ctx.beginPath();
                     ctx.arc(this.length / 3, 0, 2, 0, Math.PI * 2);
                     ctx.fill();
                 } else {
-                    // 搬运状态：深绿色身体(#006400)
+                    // 搬运状态：身体fillStyle改为'#006400'（深绿）
                     ctx.fillStyle = '#006400';
                     ctx.beginPath();
                     ctx.ellipse(0, 0, this.length / 2, this.width / 2, 0, 0, Math.PI * 2);
                     ctx.fill();
                     
-                    // 背部紧贴5×5px亮绿色方块(#00ff00)，带4px绿色发光阴影
+                    // 背部紧贴一个5×5px亮绿色方块（fillStyle = '#00ff00'）
+                    // 必须加绿色发光阴影（ctx.shadowColor = '#00ff00', ctx.shadowBlur = 6）
                     ctx.save();
                     ctx.shadowColor = '#00ff00';
-                    ctx.shadowBlur = 8;
+                    ctx.shadowBlur = 6;
                     ctx.shadowOffsetX = 0;
                     ctx.shadowOffsetY = 0;
                     
@@ -1096,6 +1104,7 @@
                     // 5×5px亮绿色方块，位于背部中央
                     ctx.fillRect(-2.5, -2.5, 5, 5);
                     
+                    // 绘制完后立即ctx.shadowBlur = 0关闭，避免影响其他元素
                     ctx.shadowBlur = 0;
                     ctx.restore();
                 }
@@ -1161,12 +1170,12 @@
                     }
                 }
                 
-                // 绘制金色光晕：半径35px，0.3秒淡出
+                // 绘制金色光晕：半径40px，0.3秒淡出
                 if (this.goldFlash > 0) {
                     const progress = this.goldFlash / this.goldFlashMax;
                     const alpha = progress * 0.8;
-                    // 半径固定35px
-                    const radius = 35;
+                    // 半径固定40px
+                    const radius = 40;
                     
                     const gradient = ctx.createRadialGradient(
                         this.x, this.y, 0,
