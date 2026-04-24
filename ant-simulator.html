@@ -1,0 +1,1525 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蚁群觅食模拟器 - 品质版</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            overflow: hidden;
+            background: #2a1a0f;
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+        }
+        #canvas {
+            display: block;
+            margin: 0 auto;
+            cursor: crosshair;
+        }
+        #stats {
+            position: fixed;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            color: #fff;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-size: 14px;
+            z-index: 100;
+        }
+        #tracking-info {
+            position: fixed;
+            top: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 50, 50, 0.8);
+            color: #fff;
+            padding: 8px 16px;
+            border-radius: 4px;
+            font-size: 13px;
+            z-index: 101;
+            display: none;
+        }
+        #controls {
+            position: fixed;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: #fff;
+            padding: 15px 25px;
+            border-radius: 8px;
+            font-size: 14px;
+            z-index: 100;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .control-group label {
+            font-size: 12px;
+            color: #aaa;
+        }
+        button {
+            padding: 8px 16px;
+            background: #4CAF50;
+            border: none;
+            color: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button#pauseBtn {
+            background: #ff9800;
+        }
+        button#pauseBtn:hover {
+            background: #e68900;
+        }
+        button#resetBtn {
+            background: #f44336;
+        }
+        button#resetBtn:hover {
+            background: #d32f2f;
+        }
+        input[type="range"] {
+            width: 150px;
+        }
+        #tooltip {
+            position: fixed;
+            background: rgba(0, 0, 0, 0.9);
+            color: #fff;
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            z-index: 200;
+            pointer-events: none;
+            display: none;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="stats">
+        活跃蚂蚁: <span id="antCount">0</span> | 
+        已搬运食物: <span id="foodCount">0</span> | 
+        信息素格数: <span id="pheromoneCount">0</span> | 
+        FPS: <span id="fps">0</span>
+    </div>
+    <div id="tracking-info"></div>
+    <div id="tooltip"></div>
+    <div id="controls">
+        <div class="control-group">
+            <label>蚂蚁数量: <span id="antSliderVal">80</span></label>
+            <input type="range" id="antSlider" min="50" max="200" value="80">
+        </div>
+        <div class="control-group">
+            <label>挥发速度: <span id="evapSliderVal">0.995</span></label>
+            <input type="range" id="evapSlider" min="980" max="999" value="995">
+        </div>
+        <button id="pauseBtn">暂停</button>
+        <button id="resetBtn">重置世界</button>
+    </div>
+
+    <script>
+        // 画布尺寸
+        const CANVAS_WIDTH = 1200;
+        const CANVAS_HEIGHT = 800;
+        const GRID_SIZE = 20;
+
+        // 获取DOM元素
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = CANVAS_WIDTH;
+        canvas.height = CANVAS_HEIGHT;
+
+        // 统计元素
+        const antCountEl = document.getElementById('antCount');
+        const foodCountEl = document.getElementById('foodCount');
+        const pheromoneCountEl = document.getElementById('pheromoneCount');
+        const fpsEl = document.getElementById('fps');
+        const trackingInfoEl = document.getElementById('tracking-info');
+        const tooltipEl = document.getElementById('tooltip');
+
+        // 控制元素
+        const antSlider = document.getElementById('antSlider');
+        const antSliderVal = document.getElementById('antSliderVal');
+        const evapSlider = document.getElementById('evapSlider');
+        const evapSliderVal = document.getElementById('evapSliderVal');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const resetBtn = document.getElementById('resetBtn');
+
+        // 游戏状态
+        let isPaused = false;
+        let foodCarried = 0;
+        let evaporationRate = 0.995;
+        let desiredAntCount = 80;
+        let lastTime = 0;
+        let frameCount = 0;
+        let fps = 0;
+
+        // 鼠标状态
+        let mouseX = 0;
+        let mouseY = 0;
+        let isDrawingObstacle = false;
+        let obstacleStartX = 0;
+        let obstacleStartY = 0;
+
+        // 追踪状态
+        let trackedAnt = null;
+        let hoveredAnt = null;
+
+        // 全局帧计数器（用于脉冲动画）
+        let globalFrame = 0;
+
+        // 背景噪点纹理
+        let noiseCanvas = document.createElement('canvas');
+        noiseCanvas.width = CANVAS_WIDTH;
+        noiseCanvas.height = CANVAS_HEIGHT;
+        const noiseCtx = noiseCanvas.getContext('2d');
+
+        // 信息素离屏canvas（用于视觉呈现）
+        let pheromoneVisualCanvas = document.createElement('canvas');
+        pheromoneVisualCanvas.width = CANVAS_WIDTH;
+        pheromoneVisualCanvas.height = CANVAS_HEIGHT;
+        const pheromoneVisualCtx = pheromoneVisualCanvas.getContext('2d');
+
+        // 生成噪点纹理
+        function generateNoise() {
+            const imageData = noiseCtx.createImageData(CANVAS_WIDTH, CANVAS_HEIGHT);
+            const data = imageData.data;
+            for (let i = 0; i < data.length; i += 4) {
+                const noise = Math.random() * 20 - 10;
+                data[i] = 61 + noise;     // R: #3d
+                data[i + 1] = 40 + noise; // G: #28
+                data[i + 2] = 23 + noise; // B: #17
+                data[i + 3] = 255;
+            }
+            noiseCtx.putImageData(imageData, 0, 0);
+        }
+        generateNoise();
+
+        /**
+         * 信息素网格类
+         * 负责存储和管理信息素强度（用于逻辑计算）
+         * 使用二维网格（每格20x20px）存储信息素强度
+         */
+        class PheromoneGrid {
+            constructor() {
+                this.gridSize = GRID_SIZE;
+                this.cols = Math.ceil(CANVAS_WIDTH / this.gridSize);
+                this.rows = Math.ceil(CANVAS_HEIGHT / this.gridSize);
+                
+                this.foodPheromones = this.createGrid();
+                this.nestPheromones = this.createGrid();
+                
+                // 视觉信息素粒子列表（用于绘制）
+                this.visualParticles = [];
+            }
+
+            createGrid() {
+                const grid = [];
+                for (let i = 0; i < this.cols; i++) {
+                    grid[i] = [];
+                    for (let j = 0; j < this.rows; j++) {
+                        grid[i][j] = 0;
+                    }
+                }
+                return grid;
+            }
+
+            // 添加信息素（同时添加到逻辑网格和视觉粒子）
+            addPheromone(x, y, type, strength) {
+                // 逻辑网格（保持不变，用于蚂蚁跟随）
+                const col = Math.floor(x / this.gridSize);
+                const row = Math.floor(y / this.gridSize);
+                
+                if (col >= 0 && col < this.cols && row >= 0 && row < this.rows) {
+                    if (type === 'food') {
+                        this.foodPheromones[col][row] = Math.min(1, this.foodPheromones[col][row] + strength);
+                    } else if (type === 'nest') {
+                        this.nestPheromones[col][row] = Math.min(1, this.nestPheromones[col][row] + strength);
+                    }
+                }
+                
+                // 视觉粒子（用于动态宽度绘制）
+                this.visualParticles.push({
+                    x: x,
+                    y: y,
+                    type: type,
+                    strength: strength,
+                    age: 0,
+                    maxAge: 500,
+                    prevX: x,
+                    prevY: y,
+                    isFirst: true
+                });
+            }
+
+            getPheromone(x, y, type) {
+                const col = Math.floor(x / this.gridSize);
+                const row = Math.floor(y / this.gridSize);
+                
+                if (col >= 0 && col < this.cols && row >= 0 && row < this.rows) {
+                    if (type === 'food') {
+                        return this.foodPheromones[col][row];
+                    } else if (type === 'nest') {
+                        return this.nestPheromones[col][row];
+                    }
+                }
+                return 0;
+            }
+
+            update() {
+                // 更新逻辑网格
+                for (let i = 0; i < this.cols; i++) {
+                    for (let j = 0; j < this.rows; j++) {
+                        this.foodPheromones[i][j] *= evaporationRate;
+                        this.nestPheromones[i][j] *= evaporationRate;
+                        
+                        if (this.foodPheromones[i][j] < 0.05) {
+                            this.foodPheromones[i][j] = 0;
+                        }
+                        if (this.nestPheromones[i][j] < 0.05) {
+                            this.nestPheromones[i][j] = 0;
+                        }
+                    }
+                }
+                
+                // 更新视觉粒子
+                this.visualParticles = this.visualParticles.filter(particle => {
+                    particle.age++;
+                    particle.prevX = particle.x;
+                    particle.prevY = particle.y;
+                    particle.strength *= evaporationRate;
+                    return particle.strength > 0.05 && particle.age < particle.maxAge;
+                });
+            }
+
+            clearArea(x, y, radius) {
+                // 清除逻辑网格
+                const colStart = Math.floor((x - radius) / this.gridSize);
+                const colEnd = Math.ceil((x + radius) / this.gridSize);
+                const rowStart = Math.floor((y - radius) / this.gridSize);
+                const rowEnd = Math.ceil((y + radius) / this.gridSize);
+                
+                for (let i = colStart; i <= colEnd; i++) {
+                    for (let j = rowStart; j <= rowEnd; j++) {
+                        if (i >= 0 && i < this.cols && j >= 0 && j < this.rows) {
+                            this.foodPheromones[i][j] = 0;
+                            this.nestPheromones[i][j] = 0;
+                        }
+                    }
+                }
+                
+                // 清除视觉粒子
+                this.visualParticles = this.visualParticles.filter(particle => {
+                    const dx = particle.x - x;
+                    const dy = particle.y - y;
+                    return Math.sqrt(dx * dx + dy * dy) > radius;
+                });
+            }
+
+            getActiveCount() {
+                return this.visualParticles.length;
+            }
+
+            draw(ctx) {
+                // 清空视觉画布
+                pheromoneVisualCtx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                
+                // 关键修复：使用叠加混合模式让信息素更亮
+                pheromoneVisualCtx.globalCompositeOperation = 'lighter';
+                
+                // 按强度分组绘制，确保高流量路径更亮
+                // 先按位置聚合，相同位置的信息素强度叠加
+                const positionMap = new Map();
+                
+                for (const particle of this.visualParticles) {
+                    if (particle.type === 'food') {
+                        // 使用网格位置作为键进行聚合
+                        const gridX = Math.floor(particle.x / 10) * 10;
+                        const gridY = Math.floor(particle.y / 10) * 10;
+                        const key = `${gridX},${gridY}`;
+                        
+                        if (positionMap.has(key)) {
+                            const existing = positionMap.get(key);
+                            // 强度累加（最多到1.0）
+                            existing.strength = Math.min(1.0, existing.strength + particle.strength * 0.3);
+                            existing.age = Math.min(existing.age, particle.age);
+                        } else {
+                            positionMap.set(key, {
+                                x: particle.x,
+                                y: particle.y,
+                                strength: particle.strength,
+                                age: particle.age
+                            });
+                        }
+                    }
+                }
+                
+                // 绘制聚合后的信息素
+                for (const [key, particle] of positionMap) {
+                    // 关键修复：信息素路径宽度动态化
+                    // 宽度 = 2px + 强度 × 3px
+                    const width = 2 + particle.strength * 3;
+                    
+                    // 使用径向渐变绘制，让信息素更自然
+                    const gradient = pheromoneVisualCtx.createRadialGradient(
+                        particle.x, particle.y, 0,
+                        particle.x, particle.y, width
+                    );
+                    
+                    // 关键修复：高流量路径更亮
+                    // 基础透明度从0.3开始，强度越高越亮
+                    const baseAlpha = 0.3 + particle.strength * 0.5;
+                    
+                    // 内层：亮绿色
+                    gradient.addColorStop(0, `rgba(0, 255, 50, ${baseAlpha})`);
+                    // 中层：中绿色
+                    gradient.addColorStop(0.5, `rgba(0, 220, 0, ${baseAlpha * 0.7})`);
+                    // 外层：深绿色
+                    gradient.addColorStop(1, `rgba(0, 180, 0, 0)`);
+                    
+                    pheromoneVisualCtx.fillStyle = gradient;
+                    pheromoneVisualCtx.beginPath();
+                    pheromoneVisualCtx.arc(particle.x, particle.y, width, 0, Math.PI * 2);
+                    pheromoneVisualCtx.fill();
+                }
+                
+                // 恢复默认混合模式
+                pheromoneVisualCtx.globalCompositeOperation = 'source-over';
+                
+                // 将视觉画布绘制到主画布
+                ctx.drawImage(pheromoneVisualCanvas, 0, 0);
+            }
+        }
+
+        /**
+         * 食物类
+         * 表示食物源，包含位置、半径和储量
+         * 视觉效果：储量动态颜色、闪烁、脉动、归零粒子爆发
+         */
+        class Food {
+            constructor(x, y, amount = 100) {
+                this.x = x;
+                this.y = y;
+                this.radius = 15;
+                this.amount = amount;
+                this.maxAmount = amount;
+                this.pulsePhase = Math.random() * Math.PI * 2;
+                this.isFading = false;
+                this.fadeProgress = 0;
+                this.beingHarvested = false;
+                this.harvestFlash = 0;
+                this.blinkTimer = 0;
+                this.blinkState = false;
+                this.explosionParticles = [];
+                this.isExploding = false;
+            }
+
+            isEmpty() {
+                return this.amount <= 0 && this.fadeProgress >= 1 && this.explosionParticles.length === 0;
+            }
+
+            takeFood() {
+                if (this.amount > 0) {
+                    this.amount--;
+                    this.beingHarvested = true;
+                    this.harvestFlash = 5;
+                    
+                    if (this.amount <= 0) {
+                        this.isFading = true;
+                        this.triggerExplosion();
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            // 触发粒子爆发
+            triggerExplosion() {
+                this.isExploding = true;
+                this.explosionParticles = [];
+                for (let i = 0; i < 10; i++) {
+                    const angle = (Math.PI * 2 * i) / 10;
+                    const speed = 1 + Math.random() * 2;
+                    this.explosionParticles.push({
+                        x: this.x,
+                        y: this.y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        radius: 3,
+                        alpha: 1.0,
+                        age: 0,
+                        maxAge: 36 // 0.6秒
+                    });
+                }
+            }
+
+            update() {
+                // 脉动效果
+                this.pulsePhase += 0.05;
+                
+                // 收获闪光
+                if (this.harvestFlash > 0) {
+                    this.harvestFlash--;
+                } else {
+                    this.beingHarvested = false;
+                }
+                
+                // 储量闪烁逻辑
+                const ratio = this.amount / this.maxAmount;
+                if (ratio > 0 && ratio <= 0.6) {
+                    this.blinkTimer++;
+                    // 储量30%~60%：每1.5秒闪烁一次（90帧）
+                    if (ratio > 0.3 && ratio <= 0.6) {
+                        if (this.blinkTimer >= 90) {
+                            this.blinkTimer = 0;
+                            this.blinkState = !this.blinkState;
+                        }
+                    }
+                    // 储量<30%：持续快速闪烁
+                    else if (ratio <= 0.3) {
+                        if (this.blinkTimer >= 10) {
+                            this.blinkTimer = 0;
+                            this.blinkState = !this.blinkState;
+                        }
+                    }
+                }
+                
+                // 淡出动画
+                if (this.isFading) {
+                    this.fadeProgress += 0.016;
+                    if (this.fadeProgress > 1) {
+                        this.fadeProgress = 1;
+                    }
+                }
+                
+                // 更新爆发粒子
+                this.explosionParticles = this.explosionParticles.filter(particle => {
+                    particle.age++;
+                    particle.x += particle.vx;
+                    particle.y += particle.vy;
+                    particle.alpha = 1 - (particle.age / particle.maxAge);
+                    particle.radius = 3 * (1 - particle.age / particle.maxAge * 0.5);
+                    return particle.age < particle.maxAge;
+                });
+            }
+
+            draw(ctx) {
+                if (this.amount <= 0 && this.fadeProgress >= 1 && this.explosionParticles.length === 0) return;
+                
+                // 绘制爆发粒子
+                for (const particle of this.explosionParticles) {
+                    ctx.fillStyle = `rgba(0, 255, 0, ${particle.alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                
+                if (this.amount <= 0 && this.fadeProgress >= 1) return;
+                
+                ctx.save();
+                
+                // 计算缩放和透明度
+                let scale = 1;
+                let alpha = 1;
+                
+                // 储量比例
+                const ratio = this.amount / this.maxAmount;
+                
+                // 储量<30%：持续快速脉动
+                if (ratio > 0 && ratio <= 0.3) {
+                    // 每0.4秒缩放1.0↔1.25倍（24帧）
+                    const pulseProgress = (globalFrame % 24) / 24;
+                    const pulseScale = 1 + Math.sin(pulseProgress * Math.PI * 2) * 0.125;
+                    scale = pulseScale;
+                }
+                // 正常脉动
+                else if (!this.isFading) {
+                    scale = 1 + Math.sin(this.pulsePhase) * 0.05;
+                }
+                
+                // 淡出动画
+                if (this.isFading) {
+                    scale = 1 - this.fadeProgress;
+                    alpha = 1 - this.fadeProgress;
+                }
+                
+                // 收获闪光效果
+                if (this.beingHarvested) {
+                    scale *= 1.05;
+                }
+                
+                // 闪烁效果
+                if (ratio > 0 && ratio <= 0.6) {
+                    if (ratio > 0.3 && ratio <= 0.6) {
+                        // 储量30%~60%：每1.5秒闪烁一次（透明度0.6↔1.0）
+                        if (this.blinkState) {
+                            alpha = 0.6;
+                        }
+                    } else if (ratio <= 0.3) {
+                        // 储量<30%：快速闪烁
+                        if (this.blinkState) {
+                            alpha = 0.7;
+                        }
+                    }
+                }
+                
+                ctx.globalAlpha = alpha;
+                ctx.translate(this.x, this.y);
+                ctx.scale(scale, scale);
+                
+                // 圆环厚度3px作为储量指示条
+                const ringThickness = 3;
+                
+                // 根据储量选择颜色
+                let ringColor;
+                if (ratio > 0.6) {
+                    // 储量>60%：绿色
+                    ringColor = `rgb(0, 200, 0)`;
+                } else if (ratio > 0.3) {
+                    // 储量30%~60%：橙色
+                    ringColor = `rgb(255, 165, 0)`;
+                } else if (ratio > 0) {
+                    // 储量<30%：红色
+                    ringColor = `rgb(255, 0, 0)`;
+                } else {
+                    ringColor = `rgb(128, 128, 128)`;
+                }
+                
+                // 背景圆环（灰色）
+                ctx.strokeStyle = '#555';
+                ctx.lineWidth = ringThickness;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.stroke();
+                
+                // 储量圆环（从顶部开始顺时针绘制）
+                ctx.strokeStyle = ringColor;
+                ctx.lineWidth = ringThickness;
+                ctx.lineCap = 'round';
+                if (ratio > 0) {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius, -Math.PI / 2, -Math.PI / 2 + ratio * Math.PI * 2);
+                    ctx.stroke();
+                }
+                
+                // 内部白色"食"字
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 14px Microsoft YaHei';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('食', 0, 0);
+                
+                ctx.restore();
+            }
+        }
+
+        /**
+         * 障碍物类
+         * 表示矩形障碍物，支持旋转
+         * 视觉效果：阴影、斜线纹理、碰撞闪光反馈
+         */
+        class Obstacle {
+            constructor(x, y, width = 200, height = 20, angle = 0) {
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.angle = angle;
+                this.color = '#666';
+                this.flashTimer = 0;
+                this.isFlashing = false;
+            }
+
+            triggerFlash() {
+                this.flashTimer = 6;
+                this.isFlashing = true;
+            }
+
+            isColliding(px, py, radius = 3) {
+                const cos = Math.cos(-this.angle);
+                const sin = Math.sin(-this.angle);
+                
+                const dx = px - this.x;
+                const dy = py - this.y;
+                
+                const localX = dx * cos - dy * sin;
+                const localY = dx * sin + dy * cos;
+                
+                const colliding = Math.abs(localX) <= this.width / 2 + radius &&
+                       Math.abs(localY) <= this.height / 2 + radius;
+                
+                if (colliding) {
+                    this.triggerFlash();
+                }
+                
+                return colliding;
+            }
+
+            getBounceDirection(px, py, currentDirection) {
+                const cos = Math.cos(-this.angle);
+                const sin = Math.sin(-this.angle);
+                
+                const dx = px - this.x;
+                const dy = py - this.y;
+                
+                const localX = dx * cos - dy * sin;
+                const localY = dx * sin + dy * cos;
+                
+                let normalX, normalY;
+                if (Math.abs(localX) / (this.width / 2) > Math.abs(localY) / (this.height / 2)) {
+                    normalX = localX > 0 ? 1 : -1;
+                    normalY = 0;
+                } else {
+                    normalX = 0;
+                    normalY = localY > 0 ? 1 : -1;
+                }
+                
+                const worldNormalX = normalX * Math.cos(this.angle) - normalY * Math.sin(this.angle);
+                const worldNormalY = normalX * Math.sin(this.angle) + normalY * Math.cos(this.angle);
+                
+                const dirX = Math.cos(currentDirection);
+                const dirY = Math.sin(currentDirection);
+                
+                const dot = dirX * worldNormalX + dirY * worldNormalY;
+                const reflectX = dirX - 2 * dot * worldNormalX;
+                const reflectY = dirY - 2 * dot * worldNormalY;
+                
+                return Math.atan2(reflectY, reflectX);
+            }
+
+            update() {
+                if (this.flashTimer > 0) {
+                    this.flashTimer--;
+                    if (this.flashTimer <= 0) {
+                        this.isFlashing = false;
+                    }
+                }
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                
+                // 绘制阴影（2px深棕色阴影）
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+                ctx.fillRect(-this.width / 2 + 2, -this.height / 2 + 2, this.width, this.height);
+                
+                // 绘制主体
+                let fillColor = this.color;
+                if (this.isFlashing) {
+                    fillColor = '#aaa';
+                }
+                ctx.fillStyle = fillColor;
+                ctx.fillRect(-this.width / 2, -this.height / 2, this.width, this.height);
+                
+                // 绘制斜线纹理（模拟岩石裂痕）
+                ctx.strokeStyle = 'rgba(150, 150, 150, 0.4)';
+                ctx.lineWidth = 1;
+                
+                const lineCount = 3;
+                const lineSpacing = this.height / (lineCount + 1);
+                
+                for (let i = 1; i <= lineCount; i++) {
+                    const y = -this.height / 2 + i * lineSpacing;
+                    ctx.beginPath();
+                    ctx.moveTo(-this.width / 2, y);
+                    ctx.lineTo(this.width / 2, y);
+                    ctx.stroke();
+                }
+                
+                // 碰撞闪光效果
+                if (this.isFlashing) {
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(-this.width / 2, -this.height / 2, this.width, this.height);
+                }
+                
+                ctx.restore();
+            }
+        }
+
+        /**
+         * 蚂蚁类
+         * 每只蚂蚁是一个独立对象，具有状态机：探索状态和搬运状态
+         * 视觉效果：长16px宽8px、探索/搬运不同视觉、触角、发光方块、白色虚线轨迹
+         */
+        class Ant {
+            constructor(nestX, nestY, id) {
+                this.id = id;
+                this.nestX = nestX;
+                this.nestY = nestY;
+                
+                this.x = nestX;
+                this.y = nestY;
+                
+                this.direction = Math.random() * Math.PI * 2;
+                this.baseSpeed = 1.5;
+                // 关键修复：搬运速度提升到2.5px/帧
+                this.carrySpeed = 2.5;
+                this.speed = this.baseSpeed;
+                
+                this.state = 'exploring';
+                
+                this.frameCount = 0;
+                this.pheromoneTimer = 0;
+                
+                // 关键修复：蚂蚁尺寸统一放大到长16px宽8px
+                this.length = 16;
+                this.width = 8;
+                
+                // 已搬运次数
+                this.carryCount = 0;
+                
+                // 关键修复：追踪轨迹记录最近80帧（约120-150px长）
+                this.trail = [];
+                this.maxTrailLength = 80;
+                
+                // 归巢轨迹（白色虚线拖尾）
+                this.homeTrail = [];
+                // 关键修复：回巢时白色虚线轨迹长度25px
+                this.maxHomeTrailLength = 15;
+            }
+
+            update(foods, obstacles, pheromoneGrid) {
+                this.frameCount++;
+                
+                // 记录轨迹
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > this.maxTrailLength) {
+                    this.trail.shift();
+                }
+                
+                // 记录归巢轨迹
+                if (this.state === 'carrying') {
+                    this.homeTrail.push({ x: this.x, y: this.y });
+                    if (this.homeTrail.length > this.maxHomeTrailLength) {
+                        this.homeTrail.shift();
+                    }
+                } else {
+                    this.homeTrail = [];
+                }
+                
+                // 状态机逻辑
+                if (this.state === 'exploring') {
+                    this.speed = this.baseSpeed;
+                    this.exploringUpdate(obstacles, pheromoneGrid);
+                    this.checkFoodCollision(foods);
+                } else if (this.state === 'carrying') {
+                    this.speed = this.carrySpeed;
+                    this.carryingUpdate(obstacles, pheromoneGrid);
+                    this.checkNestCollision();
+                }
+                
+                this.handleBoundaryCollision();
+            }
+
+            exploringUpdate(obstacles, pheromoneGrid) {
+                if (this.frameCount % 10 === 0) {
+                    const angleChange = (Math.random() - 0.5) * Math.PI / 3;
+                    this.direction += angleChange;
+                }
+                
+                this.followPheromone(pheromoneGrid);
+                
+                const newX = this.x + Math.cos(this.direction) * this.speed;
+                const newY = this.y + Math.sin(this.direction) * this.speed;
+                
+                let collided = false;
+                for (const obstacle of obstacles) {
+                    if (obstacle.isColliding(newX, newY)) {
+                        this.direction = obstacle.getBounceDirection(newX, newY, this.direction);
+                        collided = true;
+                        break;
+                    }
+                }
+                
+                if (!collided) {
+                    this.x = newX;
+                    this.y = newY;
+                }
+            }
+
+            carryingUpdate(obstacles, pheromoneGrid) {
+                const dx = this.nestX - this.x;
+                const dy = this.nestY - this.y;
+                this.direction = Math.atan2(dy, dx);
+                
+                const newX = this.x + Math.cos(this.direction) * this.speed;
+                const newY = this.y + Math.sin(this.direction) * this.speed;
+                
+                let collided = false;
+                for (const obstacle of obstacles) {
+                    if (obstacle.isColliding(newX, newY)) {
+                        this.direction += (Math.random() > 0.5 ? 1 : -1) * Math.PI / 4;
+                        collided = true;
+                        break;
+                    }
+                }
+                
+                if (!collided) {
+                    this.x = newX;
+                    this.y = newY;
+                }
+                
+                this.pheromoneTimer++;
+                if (this.pheromoneTimer % 5 === 0) {
+                    pheromoneGrid.addPheromone(this.x, this.y, 'food', 0.8);
+                }
+            }
+
+            followPheromone(pheromoneGrid) {
+                const sectorAngle = Math.PI / 6;
+                const radius = 40;
+                
+                const checkPoints = [
+                    { angle: this.direction - sectorAngle / 2, x: 0, y: 0 },
+                    { angle: this.direction, x: 0, y: 0 },
+                    { angle: this.direction + sectorAngle / 2, x: 0, y: 0 }
+                ];
+                
+                let maxStrength = 0;
+                let bestDirection = this.direction;
+                for (const point of checkPoints) {
+                    point.x = this.x + Math.cos(point.angle) * radius;
+                    point.y = this.y + Math.sin(point.angle) * radius;
+                    
+                    const strength = pheromoneGrid.getPheromone(point.x, point.y, 'food');
+                    if (strength > maxStrength) {
+                        maxStrength = strength;
+                        bestDirection = point.angle;
+                    }
+                }
+                
+                if (maxStrength > 0.1) {
+                    let angleDiff = bestDirection - this.direction;
+                    while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                    while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                    
+                    const maxTurn = Math.PI / 36;
+                    if (Math.abs(angleDiff) > maxTurn) {
+                        angleDiff = angleDiff > 0 ? maxTurn : -maxTurn;
+                    }
+                    
+                    this.direction += angleDiff;
+                }
+            }
+
+            checkFoodCollision(foods) {
+                for (const food of foods) {
+                    if (food.isEmpty()) continue;
+                    
+                    const dx = this.x - food.x;
+                    const dy = this.y - food.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance < 15) {
+                        if (food.takeFood()) {
+                            this.state = 'carrying';
+                            const dx = this.nestX - this.x;
+                            const dy = this.nestY - this.y;
+                            this.direction = Math.atan2(dy, dx);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            checkNestCollision() {
+                const dx = this.x - this.nestX;
+                const dy = this.y - this.nestY;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < 25) {
+                    foodCarried++;
+                    this.carryCount++;
+                    this.state = 'exploring';
+                    this.pheromoneTimer = 0;
+                    this.direction = Math.random() * Math.PI * 2;
+                    
+                    if (world && world.nest) {
+                        world.nest.triggerGoldFlash();
+                    }
+                }
+            }
+
+            handleBoundaryCollision() {
+                if (this.x < 3) {
+                    this.x = 3;
+                    this.direction = Math.PI - this.direction;
+                }
+                if (this.x > CANVAS_WIDTH - 3) {
+                    this.x = CANVAS_WIDTH - 3;
+                    this.direction = Math.PI - this.direction;
+                }
+                if (this.y < 3) {
+                    this.y = 3;
+                    this.direction = -this.direction;
+                }
+                if (this.y > CANVAS_HEIGHT - 3) {
+                    this.y = CANVAS_HEIGHT - 3;
+                    this.direction = -this.direction;
+                }
+            }
+
+            // 检查点是否在蚂蚁附近
+            isNear(x, y, threshold = 15) {
+                const dx = this.x - x;
+                const dy = this.y - y;
+                return Math.sqrt(dx * dx + dy * dy) < threshold;
+            }
+
+            draw(ctx, isHovered = false, isTracked = false) {
+                // 关键修复：绘制归巢白色虚线轨迹
+                if (this.state === 'carrying' && this.homeTrail.length > 1) {
+                    ctx.save();
+                    // lineWidth 2px，白色，透明度0.3
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                    ctx.lineWidth = 2;
+                    // 虚线样式：[5, 3]
+                    ctx.setLineDash([5, 3]);
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(this.homeTrail[0].x, this.homeTrail[0].y);
+                    for (let i = 1; i < this.homeTrail.length; i++) {
+                        ctx.lineTo(this.homeTrail[i].x, this.homeTrail[i].y);
+                    }
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.restore();
+                }
+                
+                // 关键修复：绘制追踪红色轨迹（拖尾效果）
+                if (isTracked && this.trail.length > 1) {
+                    ctx.save();
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    
+                    // 分多段绘制，实现渐变效果
+                    // 尾部：lineWidth 1px，透明度0.2
+                    // 头部：lineWidth 3px，透明度0.7
+                    for (let i = 0; i < this.trail.length - 1; i++) {
+                        const progress = i / (this.trail.length - 1);
+                        // 宽度从1px渐变到3px
+                        const lineWidth = 1 + progress * 2;
+                        // 透明度从0.2渐变到0.7
+                        const alpha = 0.2 + progress * 0.5;
+                        
+                        ctx.strokeStyle = `rgba(255, 60, 60, ${alpha})`;
+                        ctx.lineWidth = lineWidth;
+                        
+                        ctx.beginPath();
+                        ctx.moveTo(this.trail[i].x, this.trail[i].y);
+                        ctx.lineTo(this.trail[i + 1].x, this.trail[i + 1].y);
+                        ctx.stroke();
+                    }
+                    
+                    // 关键修复：轨迹线头部加6px红色空心圆标记
+                    if (this.trail.length > 0) {
+                        const lastPoint = this.trail[this.trail.length - 1];
+                        ctx.strokeStyle = 'rgba(255, 60, 60, 0.9)';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(lastPoint.x, lastPoint.y, 6, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                    
+                    ctx.restore();
+                }
+                
+                ctx.save();
+                
+                // 确定缩放比例
+                let scale = 1;
+                // 关键修复：被追踪的蚂蚁本身放大到1.5倍
+                if (isTracked) {
+                    scale = 1.5;
+                }
+                
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.direction);
+                ctx.scale(scale, scale);
+                
+                // 关键修复：被追踪的蚂蚁身体外围加2px红色脉冲光环
+                if (isTracked) {
+                    // 每0.5秒缩放1.0↔1.3倍（30帧）
+                    const pulseProgress = (globalFrame % 30) / 30;
+                    // 使用sin实现平滑脉冲
+                    const pulseScale = 1 + Math.sin(pulseProgress * Math.PI * 2) * 0.15;
+                    
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(255, 60, 60, 0.8)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    // 椭圆光环，跟随蚂蚁形状
+                    ctx.ellipse(0, 0, this.length / 2 * pulseScale + 4, this.width / 2 * pulseScale + 4, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                
+                // 确定轮廓线宽度
+                const outlineWidth = isHovered || isTracked ? 2 : 1;
+                
+                // 绘制白色轮廓
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, this.length / 2 + outlineWidth, this.width / 2 + outlineWidth, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 关键修复：根据状态选择身体颜色
+                if (this.state === 'exploring') {
+                    // 探索状态：深灰黑色身体(#2a2a2a)
+                    ctx.fillStyle = '#2a2a2a';
+                } else {
+                    // 关键修复：搬运状态：深绿色身体(#006400)
+                    ctx.fillStyle = '#006400';
+                }
+                ctx.beginPath();
+                ctx.ellipse(0, 0, this.length / 2, this.width / 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 关键修复：探索状态：白色小圆眼睛(2px) + 两根白色触角
+                if (this.state === 'exploring') {
+                    // 眼睛：2px白色小圆
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(this.length / 3, 0, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                    
+                    // 两根白色触角（各4px长，朝运动方向前伸）
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 1;
+                    ctx.lineCap = 'round';
+                    
+                    // 左触角
+                    ctx.beginPath();
+                    ctx.moveTo(this.length / 2, -this.width / 4);
+                    // 向前并向外伸展
+                    ctx.lineTo(this.length / 2 + 4, -this.width / 4 - 2);
+                    ctx.stroke();
+                    
+                    // 右触角
+                    ctx.beginPath();
+                    ctx.moveTo(this.length / 2, this.width / 4);
+                    // 向前并向外伸展
+                    ctx.lineTo(this.length / 2 + 4, this.width / 4 + 2);
+                    ctx.stroke();
+                }
+                
+                // 关键修复：搬运状态：背部背6×6px亮绿色方块(#00ff00)
+                if (this.state === 'carrying') {
+                    ctx.save();
+                    // 关键修复：方块带4px绿色发光阴影
+                    ctx.shadowColor = '#00ff00';
+                    ctx.shadowBlur = 6;
+                    
+                    ctx.fillStyle = '#00ff00';
+                    // 6×6px亮绿色方块，位于身体后方
+                    ctx.fillRect(-this.length / 2 - 5, -3, 6, 6);
+                    
+                    ctx.shadowBlur = 0;
+                    ctx.restore();
+                }
+                
+                ctx.restore();
+            }
+        }
+
+        /**
+         * 蚁巢类
+         * 表示蚂蚁的巢穴
+         * 视觉效果：3层同心圆涟漪、卸货时金色光晕
+         */
+        class Nest {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 25;
+                
+                // 3层涟漪
+                this.ripples = [
+                    { radius: 0, alpha: 0.3, age: 0 },
+                    { radius: 0, alpha: 0.3, age: 48 },
+                    { radius: 0, alpha: 0.3, age: 96 }
+                ];
+                this.rippleInterval = 48;
+                
+                // 金色光晕
+                this.goldFlash = 0;
+                this.goldFlashMax = 18;
+            }
+
+            triggerGoldFlash() {
+                this.goldFlash = this.goldFlashMax;
+            }
+
+            update() {
+                // 更新涟漪
+                for (const ripple of this.ripples) {
+                    ripple.age++;
+                    
+                    const cycleTime = 120;
+                    const progress = (ripple.age % cycleTime) / cycleTime;
+                    
+                    ripple.radius = 25 + progress * 35;
+                    ripple.alpha = 0.3 * (1 - progress);
+                }
+            }
+
+            draw(ctx) {
+                // 绘制3层涟漪
+                for (const ripple of this.ripples) {
+                    if (ripple.alpha > 0) {
+                        ctx.strokeStyle = `rgba(139, 90, 43, ${ripple.alpha})`;
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(this.x, this.y, ripple.radius, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
+                
+                // 绘制金色光晕
+                if (this.goldFlash > 0) {
+                    const progress = this.goldFlash / this.goldFlashMax;
+                    const alpha = progress * 0.8;
+                    const radius = 30 + (1 - progress) * 20;
+                    
+                    const gradient = ctx.createRadialGradient(
+                        this.x, this.y, 0,
+                        this.x, this.y, radius
+                    );
+                    gradient.addColorStop(0, `rgba(255, 215, 0, ${alpha})`);
+                    gradient.addColorStop(1, 'rgba(255, 215, 0, 0)');
+                    
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    
+                    this.goldFlash--;
+                }
+                
+                // 绘制主巢穴：深棕色圆
+                ctx.fillStyle = '#2a1a0f';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 内部随机黑点模拟洞口
+                ctx.fillStyle = '#1a0f07';
+                for (let i = 0; i < 10; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const distance = Math.random() * this.radius * 0.6;
+                    const dx = Math.cos(angle) * distance;
+                    const dy = Math.sin(angle) * distance;
+                    const dotRadius = 2 + Math.random() * 3;
+                    ctx.beginPath();
+                    ctx.arc(this.x + dx, this.y + dy, dotRadius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        /**
+         * 游戏世界类
+         */
+        class World {
+            constructor() {
+                this.reset();
+            }
+
+            reset() {
+                const nestX = CANVAS_WIDTH / 2;
+                const nestY = CANVAS_HEIGHT * 0.65;
+                
+                this.nest = new Nest(nestX, nestY);
+                this.pheromoneGrid = new PheromoneGrid();
+                this.ants = [];
+                this.foods = [];
+                this.obstacles = [];
+                
+                for (let i = 0; i < 80; i++) {
+                    this.ants.push(new Ant(nestX, nestY, i + 1));
+                }
+                
+                this.foods.push(new Food(CANVAS_WIDTH * 0.75, CANVAS_HEIGHT * 0.15, 100));
+                this.foods.push(new Food(CANVAS_WIDTH * 0.85, CANVAS_HEIGHT * 0.20, 100));
+                this.foods.push(new Food(CANVAS_WIDTH * 0.80, CANVAS_HEIGHT * 0.10, 100));
+                
+                for (let i = 0; i < 3; i++) {
+                    const x = 200 + Math.random() * (CANVAS_WIDTH - 400);
+                    const y = 100 + Math.random() * (CANVAS_HEIGHT - 300);
+                    const angle = Math.random() * Math.PI;
+                    this.obstacles.push(new Obstacle(x, y, 200, 20, angle));
+                }
+                
+                foodCarried = 0;
+                trackedAnt = null;
+                hoveredAnt = null;
+            }
+
+            updateAntCount(targetCount) {
+                while (this.ants.length < targetCount) {
+                    const newId = this.ants.length + 1;
+                    this.ants.push(new Ant(this.nest.x, this.nest.y, newId));
+                }
+                while (this.ants.length > targetCount) {
+                    const removedAnt = this.ants.pop();
+                    if (trackedAnt === removedAnt) {
+                        trackedAnt = null;
+                        trackingInfoEl.style.display = 'none';
+                    }
+                    if (hoveredAnt === removedAnt) {
+                        hoveredAnt = null;
+                        tooltipEl.style.display = 'none';
+                    }
+                }
+            }
+
+            addFood(x, y) {
+                this.foods.push(new Food(x, y, 50));
+            }
+
+            addObstacle(x1, y1, x2, y2) {
+                const dx = x2 - x1;
+                const dy = y2 - y1;
+                const width = Math.sqrt(dx * dx + dy * dy);
+                const height = 20;
+                const angle = Math.atan2(dy, dx);
+                const centerX = (x1 + x2) / 2;
+                const centerY = (y1 + y2) / 2;
+                
+                if (width > 10) {
+                    this.obstacles.push(new Obstacle(centerX, centerY, width, height, angle));
+                }
+            }
+
+            clearArea(x, y, radius) {
+                this.obstacles = this.obstacles.filter(obstacle => {
+                    const dx = obstacle.x - x;
+                    const dy = obstacle.y - y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    return distance > radius + obstacle.width / 2;
+                });
+                
+                this.pheromoneGrid.clearArea(x, y, radius);
+            }
+
+            update() {
+                globalFrame++;
+                
+                this.nest.update();
+                this.pheromoneGrid.update();
+                
+                for (const food of this.foods) {
+                    food.update();
+                }
+                this.foods = this.foods.filter(food => !food.isEmpty());
+                
+                for (const obstacle of this.obstacles) {
+                    obstacle.update();
+                }
+                
+                for (const ant of this.ants) {
+                    ant.update(this.foods, this.obstacles, this.pheromoneGrid);
+                }
+            }
+
+            draw(ctx) {
+                ctx.drawImage(noiseCanvas, 0, 0);
+                
+                this.pheromoneGrid.draw(ctx);
+                
+                for (const obstacle of this.obstacles) {
+                    obstacle.draw(ctx);
+                }
+                
+                for (const food of this.foods) {
+                    food.draw(ctx);
+                }
+                
+                this.nest.draw(ctx);
+                
+                for (const ant of this.ants) {
+                    const isHovered = ant === hoveredAnt;
+                    const isTracked = ant === trackedAnt;
+                    ant.draw(ctx, isHovered, isTracked);
+                }
+                
+                if (isDrawingObstacle) {
+                    ctx.save();
+                    ctx.strokeStyle = '#888';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 5]);
+                    ctx.beginPath();
+                    ctx.moveTo(obstacleStartX, obstacleStartY);
+                    ctx.lineTo(mouseX, mouseY);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+        }
+
+        let world = new World();
+
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = e.clientX - rect.left;
+            mouseY = e.clientY - rect.top;
+            
+            let foundAnt = null;
+            for (const ant of world.ants) {
+                if (ant.isNear(mouseX, mouseY)) {
+                    foundAnt = ant;
+                    break;
+                }
+            }
+            
+            hoveredAnt = foundAnt;
+            
+            if (hoveredAnt) {
+                const stateText = hoveredAnt.state === 'exploring' ? '探索中' : '搬运中';
+                tooltipEl.innerHTML = `
+                    ID: #${hoveredAnt.id}<br>
+                    状态: ${stateText}<br>
+                    已搬运: ${hoveredAnt.carryCount}次
+                `;
+                tooltipEl.style.display = 'block';
+                tooltipEl.style.left = (e.clientX + 15) + 'px';
+                tooltipEl.style.top = (e.clientY + 15) + 'px';
+            } else {
+                tooltipEl.style.display = 'none';
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if (e.shiftKey) {
+                isDrawingObstacle = true;
+                obstacleStartX = x;
+                obstacleStartY = y;
+            } else if (e.ctrlKey) {
+                world.clearArea(x, y, 50);
+            } else {
+                let clickedAnt = null;
+                for (const ant of world.ants) {
+                    if (ant.isNear(x, y)) {
+                        clickedAnt = ant;
+                        break;
+                    }
+                }
+                
+                if (clickedAnt) {
+                    if (trackedAnt === clickedAnt) {
+                        trackedAnt = null;
+                        trackingInfoEl.style.display = 'none';
+                    } else {
+                        trackedAnt = clickedAnt;
+                    }
+                } else if (trackedAnt) {
+                    trackedAnt = null;
+                    trackingInfoEl.style.display = 'none';
+                } else {
+                    world.addFood(x, y);
+                }
+            }
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (isDrawingObstacle) {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                
+                world.addObstacle(obstacleStartX, obstacleStartY, x, y);
+                isDrawingObstacle = false;
+            }
+        });
+
+        canvas.addEventListener('mouseleave', () => {
+            isDrawingObstacle = false;
+            hoveredAnt = null;
+            tooltipEl.style.display = 'none';
+        });
+
+        antSlider.addEventListener('input', () => {
+            desiredAntCount = parseInt(antSlider.value);
+            antSliderVal.textContent = desiredAntCount;
+            world.updateAntCount(desiredAntCount);
+        });
+
+        evapSlider.addEventListener('input', () => {
+            evaporationRate = parseInt(evapSlider.value) / 1000;
+            evapSliderVal.textContent = evaporationRate.toFixed(3);
+        });
+
+        pauseBtn.addEventListener('click', () => {
+            isPaused = !isPaused;
+            pauseBtn.textContent = isPaused ? '继续' : '暂停';
+        });
+
+        resetBtn.addEventListener('click', () => {
+            world.reset();
+            antSlider.value = 80;
+            antSliderVal.textContent = 80;
+            desiredAntCount = 80;
+            evapSlider.value = 995;
+            evapSliderVal.textContent = '0.995';
+            evaporationRate = 0.995;
+            isPaused = false;
+            pauseBtn.textContent = '暂停';
+            trackingInfoEl.style.display = 'none';
+        });
+
+        function gameLoop(timestamp) {
+            frameCount++;
+            if (timestamp - lastTime >= 1000) {
+                fps = frameCount;
+                frameCount = 0;
+                lastTime = timestamp;
+            }
+            
+            if (!isPaused) {
+                world.update();
+            }
+            
+            world.draw(ctx);
+            
+            antCountEl.textContent = world.ants.length;
+            foodCountEl.textContent = foodCarried;
+            pheromoneCountEl.textContent = world.pheromoneGrid.getActiveCount();
+            fpsEl.textContent = fps;
+            
+            if (trackedAnt) {
+                const stateText = trackedAnt.state === 'exploring' ? '探索中' : '搬运中';
+                trackingInfoEl.textContent = `追踪蚂蚁 #${trackedAnt.id}：状态 ${stateText}，已搬运 ${trackedAnt.carryCount} 次`;
+                trackingInfoEl.style.display = 'block';
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
